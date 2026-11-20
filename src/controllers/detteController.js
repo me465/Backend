@@ -48,6 +48,13 @@ exports.createRemboursement = async (req, res) => {
 exports.getClientDettes = async (req, res) => {
   try {
     const { id } = req.params; // clientId
+    const client = await Client.findOne({
+      where: { id, businessId: req.user.businessId }
+    });
+    if (!client) {
+      return res.status(404).json({ message: 'Client non trouvé' });
+    }
+
     const dettes = await DetteClient.findAll({
       where: { clientId: id, businessId: req.user.businessId },
       include: [{ model: Remboursement, as: 'remboursements' }, { model: Vente }]

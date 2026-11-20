@@ -42,7 +42,8 @@ const sanitizeUser = (user, business = null) => {
 
 exports.register = async (req, res) => {
     try {
-        const { name, email, phone, password, role, plan, managerId, companyName } = req.body;
+        // 1. Inscription publique : Ne jamais lire "role" ni "managerId" depuis req.body
+        const { name, email, phone, password, plan, companyName } = req.body;
 
         if (!email) {
             return res.status(400).json({ message: 'L\'adresse e-mail est requise' });
@@ -64,13 +65,30 @@ exports.register = async (req, res) => {
             });
         }
 
-        const selectedPlan = plan || 'foyer';
-        const computedRole = role ? role : (selectedPlan === 'business' ? 'OWNER' : 'FOYER');
+        // Normalisation et validation stricte du plan :
+        // Accepter 'foyer', 'business', 'foyer_business' ('foyer_business' => 'business'), rejeter toute autre valeur (400)
+        let selectedPlan = 'foyer';
+        if (plan !== undefined && plan !== null && String(plan).trim() !== '') {
+            const rawPlan = String(plan).toLowerCase().trim();
+            if (rawPlan === 'foyer') {
+                selectedPlan = 'foyer';
+            } else if (rawPlan === 'business' || rawPlan === 'foyer_business') {
+                selectedPlan = 'business';
+            } else {
+                return res.status(400).json({
+                    code: 'INVALID_PLAN',
+                    message: "Plan invalide. Les plans acceptés sont : 'foyer', 'business', 'foyer_business'."
+                });
+            }
+        }
+
+        // Rôle déduit du plan : business => 'OWNER', sinon 'FOYER'
+        const computedRole = selectedPlan === 'business' ? 'OWNER' : 'FOYER';
         const now = new Date();
         const trialEndsAt = selectedPlan === 'business' ? new Date(now.getTime() + 45 * 24 * 60 * 60 * 1000) : null;
         const subscriptionStatus = selectedPlan === 'business' ? 'trial' : 'none';
 
-        // 1. Créer le User
+        // 1. Créer le User (sans managerId)
         const user = await User.create({
             name,
             email,
@@ -81,22 +99,20 @@ exports.register = async (req, res) => {
             subscriptionStatus,
             trialEndsAt,
             businessId: null,
-            managerId,
+            managerId: null,
             companyName
         });
 
-        // 2. Créer le Business si applicable
-        let businessId = null;
-        let createdBusiness = null;
+        // 2. Créer le Business si inscription publique Business / OWNER
         if (selectedPlan === 'business' || computedRole === 'OWNER') {
-            createdBusiness = await Business.create({
+            const createdBusiness = await Business.create({
                 nom: companyName || `${name}'s Business`,
                 plan: selectedPlan,
                 subscriptionStatus,
                 trialEndsAt,
                 proprietaireId: user.id
             });
-            businessId = createdBusiness.id;
+            const businessId = createdBusiness.id;
 
             user.businessId = businessId;
             await user.save();
@@ -375,17 +391,19 @@ exports.sendOTP = async (req, res) => {
 
 exports.changePassword = async (req, res) => {
     try {
-        const { email, userId, newPassword } = req.body;
+        const { email, newPassword } = req.body;
 
-        if (!newPassword || newPassword.length < 8) {
-            return res.status(400).json({ message: 'Le nouveau mot de passe doit contenir au moins 8 caractères' });
+        const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
+        if (!newPassword || !passwordRegex.test(newPassword)) {
+            return res.status(400).json({
+                code: "INVALID_PASSWORD",
+                message: 'Le mot de passe doit contenir au moins 8 caractères, une lettre et un chiffre.'
+            });
         }
 
         let user;
         if (req.user?.id) {
-            user = await User.findByPk(req.user.id);
-        } else if (userId) {
-            user = await User.findByPk(userId);
+            user = await User.findOne({ where: { id: req.user.id } });
         } else if (email) {
             user = await User.findOne({ where: { email } });
         }

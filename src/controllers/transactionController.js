@@ -4,20 +4,35 @@ const Product = require('../models/Product');
 const { Op } = require('sequelize');
 const sequelize = require('../config/database');
 
+const getAllowedUserIds = async (user) => {
+  const userRole = (user.role || '').toUpperCase();
+  if (userRole === 'MANAGER' || userRole === 'OWNER') {
+    const sellers = await User.findAll({ where: { managerId: user.id } });
+    const sellerIds = sellers.map(seller => seller.id);
+    return [user.id, ...sellerIds];
+  }
+  return [user.id];
+};
+
+const getAllowedProductUserIds = async (user) => {
+  const userRole = (user.role || '').toUpperCase();
+  if (userRole === 'MANAGER' || userRole === 'OWNER') {
+    const sellers = await User.findAll({ where: { managerId: user.id } });
+    const sellerIds = sellers.map(seller => seller.id);
+    return [user.id, ...sellerIds];
+  }
+  if (user.managerId) {
+    return [user.id, user.managerId];
+  }
+  return [user.id];
+};
+
 exports.getTransactions = async (req, res) => {
   try {
-    let where = { userId: req.user.id };
-
-    // Si l'utilisateur est un manager ou owner, il voit aussi les transactions de ses vendeurs
-    const userRole = (req.user.role || '').toUpperCase();
-    if (userRole === 'MANAGER' || userRole === 'OWNER') {
-      const sellers = await User.findAll({ where: { managerId: req.user.id } });
-      const sellerIds = sellers.map(seller => seller.id);
-      where = { userId: { [Op.in]: [req.user.id, ...sellerIds] } };
-    }
+    const allowedUserIds = await getAllowedUserIds(req.user);
 
     const transactions = await Transaction.findAll({ 
-      where,
+      where: { userId: { [Op.in]: allowedUserIds } },
       order: [['date', 'DESC']]
     });
     res.json(transactions);
@@ -30,10 +45,14 @@ exports.addTransaction = async (req, res) => {
   const t = await sequelize.transaction();
   try {
     const { type, productId, productQuantity } = req.body;
+    const allowedProductUserIds = await getAllowedProductUserIds(req.user);
 
     // Si c'est une vente, on diminue le stock
     if (type === 'sale' && productId && productQuantity) {
-      const product = await Product.findByPk(productId, { transaction: t });
+      const product = await Product.findOne({
+        where: { id: productId, userId: { [Op.in]: allowedProductUserIds } },
+        transaction: t
+      });
       if (!product) {
         await t.rollback();
         return res.status(404).json({ message: 'Product not found' });
@@ -48,11 +67,16 @@ exports.addTransaction = async (req, res) => {
 
     // Si c'est un achat, on augmente le stock
     if (type === 'purchase' && productId && productQuantity) {
-      const product = await Product.findByPk(productId, { transaction: t });
-      if (product) {
-        product.quantity += productQuantity;
-        await product.save({ transaction: t });
+      const product = await Product.findOne({
+        where: { id: productId, userId: { [Op.in]: allowedProductUserIds } },
+        transaction: t
+      });
+      if (!product) {
+        await t.rollback();
+        return res.status(404).json({ message: 'Product not found' });
       }
+      product.quantity += productQuantity;
+      await product.save({ transaction: t });
     }
 
     const transaction = await Transaction.create({
@@ -71,16 +95,16 @@ exports.addTransaction = async (req, res) => {
 exports.updateTransaction = async (req, res) => {
   const t = await sequelize.transaction();
   try {
-    const transaction = await Transaction.findByPk(req.params.id, { transaction: t });
+    const allowedUserIds = await getAllowedUserIds(req.user);
+    const allowedProductUserIds = await getAllowedProductUserIds(req.user);
+
+    const transaction = await Transaction.findOne({
+      where: { id: req.params.id, userId: { [Op.in]: allowedUserIds } },
+      transaction: t
+    });
     if (!transaction) {
       await t.rollback();
       return res.status(404).json({ message: 'Transaction not found' });
-    }
-
-    // Seul le propriétaire peut modifier
-    if (transaction.userId !== req.user.id) {
-      await t.rollback();
-      return res.status(403).json({ message: 'Not authorized' });
     }
 
     // Gérer l'ajustement du stock si la quantité ou le produit a changé
@@ -93,7 +117,10 @@ exports.updateTransaction = async (req, res) => {
 
     // Rétablir l'ancien stock
     if (oldProductId && oldQuantity) {
-      const oldProduct = await Product.findByPk(oldProductId, { transaction: t });
+      const oldProduct = await Product.findOne({
+        where: { id: oldProductId, userId: { [Op.in]: allowedProductUserIds } },
+        transaction: t
+      });
       if (oldProduct) {
         if (oldType === 'sale') {
           oldProduct.quantity += oldQuantity;
@@ -106,19 +133,24 @@ exports.updateTransaction = async (req, res) => {
 
     // Appliquer le nouveau stock
     if (newProductId && newQuantity) {
-      const newProduct = await Product.findByPk(newProductId, { transaction: t });
-      if (newProduct) {
-        if (newType === 'sale') {
-          if (newProduct.quantity < newQuantity) {
-            await t.rollback();
-            return res.status(400).json({ message: 'Insufficient stock' });
-          }
-          newProduct.quantity -= newQuantity;
-        } else if (newType === 'purchase') {
-          newProduct.quantity += newQuantity;
-        }
-        await newProduct.save({ transaction: t });
+      const newProduct = await Product.findOne({
+        where: { id: newProductId, userId: { [Op.in]: allowedProductUserIds } },
+        transaction: t
+      });
+      if (!newProduct) {
+        await t.rollback();
+        return res.status(404).json({ message: 'Product not found' });
       }
+      if (newType === 'sale') {
+        if (newProduct.quantity < newQuantity) {
+          await t.rollback();
+          return res.status(400).json({ message: 'Insufficient stock' });
+        }
+        newProduct.quantity -= newQuantity;
+      } else if (newType === 'purchase') {
+        newProduct.quantity += newQuantity;
+      }
+      await newProduct.save({ transaction: t });
     }
 
     Object.assign(transaction, req.body);
@@ -135,20 +167,24 @@ exports.updateTransaction = async (req, res) => {
 exports.deleteTransaction = async (req, res) => {
   const t = await sequelize.transaction();
   try {
-    const transaction = await Transaction.findByPk(req.params.id, { transaction: t });
+    const allowedUserIds = await getAllowedUserIds(req.user);
+    const allowedProductUserIds = await getAllowedProductUserIds(req.user);
+
+    const transaction = await Transaction.findOne({
+      where: { id: req.params.id, userId: { [Op.in]: allowedUserIds } },
+      transaction: t
+    });
     if (!transaction) {
       await t.rollback();
       return res.status(404).json({ message: 'Transaction not found' });
     }
 
-    if (transaction.userId !== req.user.id) {
-      await t.rollback();
-      return res.status(403).json({ message: 'Not authorized' });
-    }
-
     // Rétablir le stock avant de supprimer
     if (transaction.productId && transaction.productQuantity) {
-      const product = await Product.findByPk(transaction.productId, { transaction: t });
+      const product = await Product.findOne({
+        where: { id: transaction.productId, userId: { [Op.in]: allowedProductUserIds } },
+        transaction: t
+      });
       if (product) {
         if (transaction.type === 'sale') {
           product.quantity += transaction.productQuantity;

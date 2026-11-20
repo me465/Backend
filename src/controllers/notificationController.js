@@ -32,13 +32,19 @@ exports.markAsRead = async (req, res) => {
 };
 
 exports.checkStockAndDettes = async (req, res) => {
-    // Cette fonction peut être appelée par un cron job ou manuellement
+    // Cette fonction est limitée au businessId de l'utilisateur authentifié
     try {
         const { sequelize } = require('../models');
+        const businessId = req.user?.businessId;
+        if (!businessId) {
+            if (res) return res.status(400).json({ message: "Aucun espace business associé à cet utilisateur" });
+            return;
+        }
         
-        // 1. Vérifier les stocks bas
+        // 1. Vérifier les stocks bas pour ce businessId uniquement
         const produitsBas = await Produit.findAll({
             where: {
+                businessId,
                 quantiteStock: { [Op.lte]: sequelize.col('seuilAlerte') }
             }
         });
@@ -49,7 +55,7 @@ exports.checkStockAndDettes = async (req, res) => {
             for (const m of managers) {
                 // Vérifier si une notification non lue existe déjà pour éviter le spam
                 const exist = await Notification.findOne({ 
-                    where: { destinataireId: m.id, type: 'STOCK_BAS', message: { [Op.like]: `%${p.nom}%` }, lu: false } 
+                    where: { businessId: p.businessId, destinataireId: m.id, type: 'STOCK_BAS', message: { [Op.like]: `%${p.nom}%` }, lu: false } 
                 });
                 if (!exist) {
                     await Notification.create({
@@ -63,9 +69,10 @@ exports.checkStockAndDettes = async (req, res) => {
             }
         }
 
-        // 2. Vérifier les dettes en retard (simplifié)
+        // 2. Vérifier les dettes en retard pour ce businessId uniquement
         const dettesRetard = await DetteClient.findAll({
             where: {
+                businessId,
                 statut: 'EN_COURS',
                 dateEcheance: { [Op.lt]: new Date() }
             }
@@ -85,7 +92,7 @@ exports.checkStockAndDettes = async (req, res) => {
             }
         }
 
-        if (res) res.json({ message: 'Job de vérification terminé' });
+        if (res) res.json({ message: 'Job de vérification terminé pour votre business' });
     } catch (error) {
         console.error('Erreur Job:', error);
         if (res) res.status(500).json({ error: error.message });

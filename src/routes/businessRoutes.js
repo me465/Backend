@@ -7,7 +7,9 @@ const { authMiddleware, requireRole } = require('../middleware/auth');
 router.use(authMiddleware);
 
 router.post('/', requireRole(['OWNER', 'MANAGER']), vendeurController.createVendeur);
+router.post('/vendeurs', requireRole(['OWNER', 'MANAGER']), vendeurController.createVendeur);
 router.get('/', requireRole(['OWNER', 'MANAGER']), vendeurController.getVendeurs);
+router.get('/vendeurs', requireRole(['OWNER', 'MANAGER']), vendeurController.getVendeurs);
 router.patch('/:id', requireRole(['OWNER', 'MANAGER']), vendeurController.updateVendeur);
 router.delete('/:id', requireRole(['OWNER', 'MANAGER']), vendeurController.deleteVendeur);
 

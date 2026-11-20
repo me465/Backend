@@ -41,9 +41,9 @@ exports.getAlerts = async (req, res) => {
         }
       });
 
-      // Fetch names manually to be safe without full association setup
+      // Fetch names from sellers list or scoped query
       const purchasesWithUserNames = await Promise.all(recentPurchases.map(async (purchase) => {
-        const user = await User.findByPk(purchase.userId);
+        const user = sellers.find(s => s.id === purchase.userId) || await User.findOne({ where: { id: purchase.userId, managerId: req.user.id } });
         return { ...purchase.toJSON(), userName: user ? user.name : 'Unknown' };
       }));
 

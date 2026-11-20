@@ -8,8 +8,24 @@ exports.createVendeur = async (req, res) => {
       return res.status(403).json({ message: 'Accès interdit : seuls le manager et l\'administrateur peuvent créer des comptes vendeurs' });
     }
 
+    if (!req.user.businessId) {
+      return res.status(400).json({ message: 'Votre compte n\'est rattaché à aucune entreprise (businessId manquant).' });
+    }
+
     const { name, phone, email, password } = req.body;
     
+    if (!email) {
+      return res.status(400).json({ message: 'L\'adresse e-mail est requise' });
+    }
+
+    const passwordRegex = /^(?=.*[A-Za-z])(?=.*\d).{8,}$/;
+    if (!password || !passwordRegex.test(password)) {
+      return res.status(400).json({
+        code: "INVALID_PASSWORD",
+        message: 'Le mot de passe doit contenir au moins 8 caractères, une lettre et un chiffre.'
+      });
+    }
+
     // Vérifier les limites du pack Foyer
     if (req.user.Business && req.user.Business.plan === 'foyer') {
       const count = await User.count({ 
@@ -25,7 +41,7 @@ exports.createVendeur = async (req, res) => {
     // Vérifier si l'utilisateur existe déjà
     const existingUser = await User.findOne({ where: { email } });
     if (existingUser) {
-      return res.status(400).json({ message: 'Cet email est déjà utilisé' });
+      return res.status(409).json({ code: "EMAIL_ALREADY_EXISTS", message: 'Cet email est déjà utilisé' });
     }
 
     const vendeur = await User.create({
@@ -34,6 +50,7 @@ exports.createVendeur = async (req, res) => {
       email,
       password, // Le hook beforeSave dans User.js s'occupera du hashage
       role: 'VENDEUR',
+      plan: req.user.plan || req.user.Business?.plan || 'business',
       businessId: req.user.businessId,
       managerId: req.user.id,
       actif: true
@@ -63,7 +80,8 @@ exports.getVendeurs = async (req, res) => {
     const vendeurs = await User.findAll({
       where: {
         businessId: req.user.businessId,
-        role: 'VENDEUR'
+        role: 'VENDEUR',
+        actif:true
       },
       attributes: { exclude: ['password', 'otp', 'otpExpires'] }
     });

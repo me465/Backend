@@ -51,9 +51,15 @@ exports.createVente = async (req, res) => {
       const qty = parseInt(item.quantite || item.quantity || 1, 10);
       let unitPrice = item.prixUnitaire || item.price || item.prixVente || (item.product && item.product.prixVente);
       
-      if (unitPrice === undefined && prodId) {
+      if (prodId) {
         const prodDb = await Produit.findOne({ where: { id: prodId, businessId } });
-        if (prodDb) unitPrice = parseFloat(prodDb.prixVente);
+        if (!prodDb) {
+          await t.rollback();
+          return res.status(404).json({ message: 'Produit non trouvé' });
+        }
+        if (unitPrice === undefined) {
+          unitPrice = parseFloat(prodDb.prixVente);
+        }
       }
 
       if (prodId && qty > 0) {
@@ -84,9 +90,15 @@ exports.createVente = async (req, res) => {
 
     let montantPaye = rawMontantPaye !== undefined ? parseFloat(rawMontantPaye) : (statutPaiement === 'CREDIT' ? 0 : montantTotal);
 
-    // Résolution du client si un nom est fourni sous forme de chaîne
+    // Résolution et vérification du client (si clientId fourni dans le body, vérifier l'appartenance à la même entreprise)
     let clientId = bodyClientId || null;
-    if (!clientId && clientName && typeof clientName === 'string' && clientName.trim() !== '') {
+    if (clientId) {
+      const clientExists = await Client.findOne({ where: { id: clientId, businessId } });
+      if (!clientExists) {
+        await t.rollback();
+        return res.status(404).json({ message: 'Client non trouvé' });
+      }
+    } else if (clientName && typeof clientName === 'string' && clientName.trim() !== '') {
       let foundClient = await Client.findOne({
         where: { businessId, nom: clientName.trim() }
       });
@@ -160,7 +172,8 @@ exports.createVente = async (req, res) => {
 
     await t.commit();
     
-    const venteComplete = await Vente.findByPk(vente.id, {
+    const venteComplete = await Vente.findOne({
+      where: { id: vente.id, businessId },
       include: [
         { model: LigneVente, as: 'lignes' },
         { model: Client, as: 'client' }

@@ -21,7 +21,8 @@ const authMiddleware = async (req, res, next) => {
       return res.status(401).json({ message: 'Token invalide' });
     }
 
-    const user = await User.findByPk(decoded.id, {
+    const user = await User.findOne({
+      where: { id: decoded.id },
       include: [{ model: Business }]
     });
 

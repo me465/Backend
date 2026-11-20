@@ -12,6 +12,16 @@ exports.createAchat = async (req, res) => {
     
     const montantTotal = quantite * prixAchatUnitaire;
 
+    const produit = await Produit.findOne({
+      where: { id: produitId, businessId: req.user.businessId },
+      transaction: t
+    });
+
+    if (!produit) {
+      await t.rollback();
+      return res.status(404).json({ message: 'Produit non trouvé ou non autorisé' });
+    }
+
     const achat = await Achat.create({
       businessId: req.user.businessId,
       fournisseur,
@@ -32,8 +42,6 @@ exports.createAchat = async (req, res) => {
             role: ['OWNER', 'MANAGER']
         }
     });
-
-    const produit = await Produit.findByPk(produitId, { transaction: t });
 
     for (const manager of managers) {
         await Notification.create({

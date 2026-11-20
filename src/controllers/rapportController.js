@@ -93,7 +93,11 @@ exports.getProduitsPerformance = async (req, res) => {
         [sequelize.fn('SUM', sequelize.col('quantite')), 'totalVendu'],
         [sequelize.fn('SUM', sequelize.col('sousTotal')), 'CA']
       ],
-      include: [{ model: Produit, attributes: ['nom', 'prixAchat'] }],
+      include: [{
+        model: Produit,
+        attributes: ['nom', 'prixAchat'],
+        where: { businessId: req.user.businessId }
+      }],
       group: ['produitId', 'Produit.id'],
       order: [[sequelize.literal('totalVendu'), 'DESC']],
       limit: 10

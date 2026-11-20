@@ -3,6 +3,8 @@ const router = express.Router();
 const { getAlerts } = require('../controllers/alertController');
 const { authMiddleware } = require('../middleware/auth');
 
-router.get('/', authMiddleware, getAlerts);
+router.use(authMiddleware);
+
+router.get('/', getAlerts);
 
 module.exports = router;

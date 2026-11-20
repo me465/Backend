@@ -84,7 +84,14 @@ exports.createExpense = async (req, res) => {
     }
 
     let budgetId = bodyBudgetId || null;
-    if (!budgetId && category) {
+    if (budgetId) {
+      const budgetExists = await FamilyBudget.findOne({
+        where: { id: budgetId, userId: req.user.id }
+      });
+      if (!budgetExists) {
+        return res.status(404).json({ message: 'Budget non trouvé' });
+      }
+    } else if (category) {
       const matchingBudget = await FamilyBudget.findOne({
         where: { userId: req.user.id, category }
       });

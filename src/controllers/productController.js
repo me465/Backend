@@ -23,12 +23,10 @@ exports.addProduct = async (req, res) => {
 
 exports.updateProduct = async (req, res) => {
   try {
-    const product = await Product.findByPk(req.params.id);
+    const product = await Product.findOne({
+      where: { id: req.params.id, userId: req.user.id }
+    });
     if (!product) return res.status(404).json({ message: 'Product not found' });
-
-    if (product.userId !== req.user.id) {
-      return res.status(403).json({ message: 'Not authorized' });
-    }
 
     Object.assign(product, req.body);
     const updatedProduct = await product.save();
@@ -40,12 +38,10 @@ exports.updateProduct = async (req, res) => {
 
 exports.deleteProduct = async (req, res) => {
   try {
-    const product = await Product.findByPk(req.params.id);
+    const product = await Product.findOne({
+      where: { id: req.params.id, userId: req.user.id }
+    });
     if (!product) return res.status(404).json({ message: 'Product not found' });
-
-    if (product.userId !== req.user.id) {
-      return res.status(403).json({ message: 'Not authorized' });
-    }
 
     await product.destroy();
     res.json({ message: 'Product removed' });

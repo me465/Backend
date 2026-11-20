@@ -73,7 +73,8 @@ const getSubscriptionState = (user, business) => {
  */
 exports.getStatus = async (req, res) => {
   try {
-    const user = await User.findByPk(req.user.id, {
+    const user = await User.findOne({
+      where: { id: req.user.id },
       include: [{ model: Business }]
     });
 
@@ -94,7 +95,8 @@ exports.getStatus = async (req, res) => {
  */
 exports.upgradeToBusiness = async (req, res) => {
   try {
-    const user = await User.findByPk(req.user.id, {
+    const user = await User.findOne({
+      where: { id: req.user.id },
       include: [{ model: Business }]
     });
 
@@ -208,7 +210,8 @@ exports.paySubscription = async (req, res) => {
     const pricePerMonth = 5000;
     const totalAmount = durationMonths * pricePerMonth;
 
-    const user = await User.findByPk(req.user.id, {
+    const user = await User.findOne({
+      where: { id: req.user.id },
       include: [{ model: Business }]
     });
 
