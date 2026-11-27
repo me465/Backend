@@ -1,12 +1,37 @@
-const transporter = require('../config/mail');
+// src/utils/emailService.js
+// Envoi des e-mails par l'API HTTPS de Brevo (le SMTP sortant est bloqué sur Render gratuit).
+// Variables d'environnement requises :
+//   BREVO_API_KEY : clé API Brevo
+//   EMAIL_FROM    : ex. "Yomankash <adresse-validee-dans-brevo@exemple.com>"
+
+const axios = require('axios');
+
+const BREVO_URL = 'https://api.brevo.com/v3/smtp/email';
+
+// Accepte "Nom <adresse@exemple.com>" ou simplement "adresse@exemple.com"
+const parseSender = (from) => {
+  const raw = (from || '').trim();
+  const m = raw.match(/^(.*)<(.+)>$/);
+  if (m) {
+    return { name: m[1].trim().replace(/^"|"$/g, '') || 'Yomankash', email: m[2].trim() };
+  }
+  return { name: 'Yomankash', email: raw };
+};
 
 const sendOtpEmail = async (email, otp) => {
-  const mailOptions = {
-    from: process.env.EMAIL_FROM || 'Yomankash <noreply@yomankash.com>',
-    to: email,
-    subject: 'Votre code de vérification Yomankash',
-    text: `Votre code OTP est : ${otp}. Il est valable pendant 10 minutes.`,
-    html: `
+  const apiKey = process.env.BREVO_API_KEY;
+  const sender = parseSender(process.env.EMAIL_FROM);
+
+  if (!apiKey) {
+    console.error('[Email] BREVO_API_KEY manquante dans les variables d\'environnement');
+    throw new Error('Erreur lors de l\'envoi de l\'e-mail d\'authentification.');
+  }
+  if (!sender.email) {
+    console.error('[Email] EMAIL_FROM manquante ou invalide');
+    throw new Error('Erreur lors de l\'envoi de l\'e-mail d\'authentification.');
+  }
+
+  const htmlContent = `
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #ddd; border-radius: 10px;">
         <h2 style="color: #4CAF50; text-align: center;">Vérification Yomankash</h2>
         <p>Bonjour,</p>
@@ -21,21 +46,32 @@ const sendOtpEmail = async (email, otp) => {
           Ceci est un message automatique, merci de ne pas y répondre.
         </p>
       </div>
-    `,
+    `;
+
+  const payload = {
+    sender,
+    to: [{ email }],
+    subject: 'Votre code de vérification Yomankash',
+    textContent: `Votre code OTP est : ${otp}. Il est valable pendant 10 minutes.`,
+    htmlContent,
   };
 
   try {
-    console.log(`[Email] Tentative d'envoi d'un OTP à ${email}...`);
-    const info = await transporter.sendMail(mailOptions);
-    console.log(`[Email] OTP envoyé avec succès à ${email}. MessageId: ${info.messageId}`);
-    return info;
+    const res = await axios.post(BREVO_URL, payload, {
+      headers: {
+        'api-key': apiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      timeout: 15000,
+    });
+    console.log(`[Email] OTP envoyé. MessageId: ${res.data?.messageId || 'n/a'}`);
+    return res.data;
   } catch (error) {
-    console.error(`[Email] ERREUR lors de l'envoi de l'e-mail à ${email}:`);
-    console.error(`- Code: ${error.code}`);
-    console.error(`- Command: ${error.command}`);
-    console.error(`- Message: ${error.message}`);
-    if (error.response) console.error(`- Response: ${error.response}`);
-    
+    // On n'affiche ni la clé API, ni le code OTP, ni l'adresse complète du destinataire.
+    const status = error.response?.status;
+    const detail = error.response?.data?.message || error.code || error.message;
+    console.error(`[Email] ERREUR Brevo (HTTP ${status || 'n/a'}) : ${detail}`);
     throw new Error('Erreur lors de l\'envoi de l\'e-mail d\'authentification.');
   }
 };
